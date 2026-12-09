@@ -1,0 +1,221 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Prisma 6 + Neon: pooled URL at runtime, direct URL for migrations/CLI.
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  ADMIN
+  DOCTOR
+  PATIENT
+  PHARMACIST
+}
+
+enum AppointmentStatus {
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum OrderStatus {
+  PENDING
+  DELIVERED
+  CANCELLED
+}
+
+enum LabStatus {
+  BOOKED
+  SAMPLE_COLLECTED
+  REPORT_READY
+}
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  phone        String
+  role         Role
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  doctor       Doctor?
+  patient      Patient?
+  @@index([role])
+}
+
+model Doctor {
+  id               String   @id @default(uuid())
+  userId           String   @unique
+  user             User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  specialization   String
+  qualifications   String
+  experienceYears  Int
+  consultationFee  Decimal  @db.Decimal(10, 2)
+  rating           Decimal  @default(0) @db.Decimal(3, 2)
+  bio              String?
+  timings          String?
+  isAvailable      Boolean  @default(true)
+  availability     DoctorAvailability[]
+  appointments     Appointment[]
+  prescriptions    Prescription[]
+  reviews          Review[]
+  @@index([specialization])
+}
+
+model Patient {
+  id               String  @id @default(uuid())
+  userId           String  @unique
+  user             User    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  age              Int?
+  gender           String?
+  bloodGroup       String?
+  address          String?
+  allergies        String?
+  emergencyContact String?
+  appointments     Appointment[]
+  prescriptions    Prescription[]
+  orders           Order[]
+  labBookings      LabBooking[]
+  reviews          Review[]
+}
+
+model DoctorAvailability {
+  id                  String  @id @default(uuid())
+  doctorId            String
+  doctor              Doctor  @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  dayOfWeek           Int     // 0=Sunday..6=Saturday; days with no row are weekly off days
+  startTime           String  // "HH:mm"
+  endTime             String
+  slotDurationMinutes Int     @default(30)
+  isActive            Boolean @default(true)
+  @@unique([doctorId, dayOfWeek, startTime])
+}
+
+model Appointment {
+  id              String            @id @default(uuid())
+  patientId       String
+  patient         Patient           @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  doctorId        String
+  doctor          Doctor            @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  appointmentDate DateTime          @db.Date
+  slotTime        String            // "HH:mm"
+  reason          String?
+  status          AppointmentStatus @default(CONFIRMED)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  prescription    Prescription?
+  @@index([doctorId, appointmentDate])
+  @@index([patientId, appointmentDate])
+  // Partial unique index (active bookings only) lives in prisma/manual_constraints.sql
+}
+
+model Prescription {
+  id            String   @id @default(uuid())
+  appointmentId String   @unique
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  doctorId      String
+  doctor        Doctor   @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  patientId     String
+  patient       Patient  @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  notes         String?
+  advice        String?
+  createdAt     DateTime @default(now())
+  items         PrescriptionItem[]
+  orders        Order[]
+}
+
+model PrescriptionItem {
+  id             String   @id @default(uuid())
+  prescriptionId String
+  prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  medicineId     String
+  medicine       Medicine @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  dose           String
+  frequency      String
+  duration       String
+  quantity       Int
+}
+
+model Medicine {
+  id          String   @id @default(uuid())
+  name        String
+  category    String
+  description String?
+  price       Decimal  @db.Decimal(10, 2)
+  stock       Int      @default(0)
+  expiryDate  DateTime @db.Date
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  orderItems  OrderItem[]
+  prescriptionItems PrescriptionItem[]
+  @@index([category])
+  @@index([name])
+}
+
+model Order {
+  id             String      @id @default(uuid())
+  patientId      String
+  patient        Patient     @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  prescriptionId String?
+  prescription   Prescription? @relation(fields: [prescriptionId], references: [id], onDelete: SetNull)
+  totalAmount    Decimal     @db.Decimal(10, 2)
+  status         OrderStatus @default(PENDING)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  items          OrderItem[]
+  @@index([patientId, createdAt])
+  @@index([status])
+}
+
+model OrderItem {
+  id         String   @id @default(uuid())
+  orderId    String
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  medicineId String
+  medicine   Medicine @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  quantity   Int
+  price      Decimal  @db.Decimal(10, 2) // price at purchase time
+}
+
+model LabTest {
+  id              String  @id @default(uuid())
+  name            String  @unique
+  description     String?
+  price           Decimal @db.Decimal(10, 2)
+  turnaroundHours Int
+  isActive        Boolean @default(true)
+  bookings        LabBooking[]
+}
+
+model LabBooking {
+  id          String    @id @default(uuid())
+  patientId   String
+  patient     Patient   @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  labTestId   String
+  labTest     LabTest   @relation(fields: [labTestId], references: [id], onDelete: Restrict)
+  bookingDate DateTime  @db.Date
+  status      LabStatus @default(BOOKED)
+  reportUrl   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  @@index([patientId])
+}
+
+model Review {
+  id        String   @id @default(uuid())
+  doctorId  String
+  doctor    Doctor   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  patientId String
+  patient   Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  rating    Int
+  comment   String?
+  createdAt DateTime @default(now())
+  @@index([doctorId])
+}
